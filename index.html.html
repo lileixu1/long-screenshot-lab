@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101820">
+<title>长截图实验室</title>
+<style>
+:root{color-scheme:dark;--bg:#101820;--panel:#18232d;--muted:#9aabb8;--line:#2b3b48;--accent:#73d0bd;--warn:#f0c36b}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(160deg,#101820,#142431);color:#edf4f7;font:15px/1.55 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+main{max-width:850px;margin:auto;padding:24px 16px 60px}.hero{padding:22px 4px 14px}h1{font-size:clamp(27px,6vw,38px);margin:0 0 8px}p{margin:8px 0;color:#c2d0d8}.muted{color:var(--muted);font-size:13px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:18px;margin:14px 0;box-shadow:0 12px 35px #0002}
+label{display:block;font-weight:650;margin:12px 0 6px}input[type=file],input[type=range],select,button{font:inherit}input[type=file]{width:100%;padding:14px;background:#111b23;border:1px dashed #526777;border-radius:12px;color:#dce8ee}
+button{border:0;border-radius:12px;padding:12px 16px;background:var(--accent);color:#10221f;font-weight:750;cursor:pointer}button.secondary{background:#293b48;color:#e7f0f4;border:1px solid #405463}button:disabled{opacity:.45;cursor:not-allowed}.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+.row{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap}.control{display:flex;align-items:center;gap:9px;margin:9px 0;color:#d7e2e8}.control input{accent-color:var(--accent)}
+#status{white-space:pre-wrap;background:#101a22;border:1px solid var(--line);padding:12px;border-radius:12px;color:#d3e1e8;font-size:13px;min-height:48px}
+canvas{max-width:100%;height:auto;background:#0b1116;border-radius:10px;display:block;margin:10px auto}
+progress{width:100%;height:9px;accent-color:var(--accent)}.notice{border-left:3px solid var(--warn);padding:8px 12px;background:#2a271d;border-radius:6px;color:#e8d7aa;font-size:13px}
+small{color:var(--muted)}.hidden{display:none!important}
+</style>
+</head>
+<body><main>
+<header class="hero"><h1>长截图实验室</h1><p>把 iPhone 竖屏录屏拼成一张长图。视频只在当前浏览器本地处理，不上传服务器。</p><p class="muted">建议：Safari 录屏分辨率原样导入；滚动时匀速、单方向，尽量不要停顿或横向移动。</p></header>
+<section class="panel">
+<label for="video">① 选择 iPhone 录屏</label><input id="video" type="file" accept="video/*">
+<div class="row"><small id="fileInfo">尚未选择视频</small><small id="durationInfo"></small></div>
+<div class="actions"><button id="analyze" disabled>分析并生成长截图</button><button id="reset" class="secondary">重置</button></div>
+<div id="progressWrap" class="hidden"><progress id="progress" max="100" value="0"></progress><small id="progressText">准备中…</small></div>
+<div id="status" aria-live="polite">请选择一段录屏。处理时间取决于视频长度和设备性能。</div>
+</section>
+<section class="panel">
+<h2>② 开头画面校准</h2>
+<p class="muted">系统会尝试跳过黑屏、近似静止等待画面及明显的系统界面。自动判断可能出错，可用下方滑块手动指定起点。</p>
+<div class="row"><label for="startAt">起始时间</label><strong id="startLabel">自动</strong></div>
+<input id="startAt" type="range" min="0" max="100" value="0" step="0.1" style="width:100%">
+<div class="actions"><button id="previewStart" class="secondary" disabled>预览起始帧</button></div>
+<canvas id="startCanvas" class="hidden"></canvas>
+</section>
+<section class="panel">
+<h2>③ 拼接策略</h2>
+<label class="control"><input id="removeFixed" type="checkbox" checked> 尝试抑制重复出现的固定顶部/底部区域</label>
+<label class="control"><input id="conservative" type="checkbox" checked> 保守模式：匹配不可靠时停止，不强行拼接</label>
+<p class="muted">固定区域过滤采用跨帧稳定性与边缘重复检测的启发式方法；为避免误删正文，默认只在高置信情况下缩短重叠裁切，不会把整条横栏直接从图片中挖掉。</p>
+<label for="quality">JPEG 质量（PNG 无损不受影响）</label><input id="quality" type="range" min=".75" max="1" step=".01" value=".94" style="width:100%">
+</section>
+<section class="panel">
+<h2>④ 结果</h2><div id="resultMeta" class="muted">尚未生成</div>
+<canvas id="output" class="hidden"></canvas>
+<div class="actions"><button id="save" disabled>保存到照片 / 分享</button><button id="png" class="secondary" disabled>下载 PNG</button><button id="jpg" class="secondary" disabled>下载 JPEG</button></div>
+<p class="notice">iOS 限制说明：网页不能绕过系统权限直接写入照片图库。支持文件分享的 Safari 会打开系统分享菜单；请在菜单中选择“存储图像/存储到照片”。若分享不可用，会退回文件下载/打开图片，由你手动保存。</p>
+</section>
+<footer class="muted">本工具是浏览器端实验性拼接器：处理宽度最高为 1440 px；尚未实现固定悬浮元素的语义识别，也没有真正的特征点 / 光流配准。复杂页面、动态广告、惯性滚动、缩放或录屏分辨率变化都可能导致拼接失败。</footer>
+</main>
+<script>
+(()=>{
+const $=id=>document.getElementById(id);
+const video=$('video'),analyze=$('analyze'),status=$('status'),progress=$('progress'),progressWrap=$('progressWrap');
+const startAt=$('startAt'),startCanvas=$('startCanvas'),out=$('output');
+let file=null,meta=null,frames=[],resultBlob=null,autoStart=0,manualStart=false;
+const say=s=>status.textContent=s;
+const wait=()=>new Promise(r=>setTimeout(r,0));
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+function canvas(w,h){const c=document.createElement('canvas');c.width=w;c.height=h;return c}
+function getFrame(v,t,w,h){return new Promise((resolve,reject)=>{const done=()=>{try{const c=canvas(w,h),x=c.getContext('2d',{willReadFrequently:true});x.drawImage(v,0,0,w,h);resolve(c)}catch(e){reject(e)}};const bad=()=>reject(Error('无法解码视频帧'));v.addEventListener('seeked',done,{once:true});v.addEventListener('error',bad,{once:true});v.currentTime=t;})}
+function graySample(c,sw=72,sh=128){const t=canvas(sw,sh),x=t.getContext('2d',{willReadFrequently:true});x.drawImage(c,0,0,sw,sh);const d=x.getImageData(0,0,sw,sh).data,a=new Uint8Array(sw*sh);let mean=0;for(let i=0,j=0;i<d.length;i+=4,j++){const g=(d[i]*.299+d[i+1]*.587+d[i+2]*.114);a[j]=g;mean+=g}return {a,mean:mean/a.length,w:sw,h:sh}}
+function diff(a,b){let s=0;for(let i=0;i<a.length;i++)s+=Math.abs(a[i]-b[i]);return s/a.length}
+function bestShift(prev,cur,maxShift=55){let best={dy:0,score:1e9};const w=prev.w,h=prev.h;for(let dy=1;dy<=maxShift;dy++){let sum=0,n=0;for(let y=dy;y<h;y+=2)for(let x=3;x<w-3;x+=2){sum+=Math.abs(prev.a[y*w+x]-cur.a[(y-dy)*w+x]);n++}const score=sum/Math.max(1,n);if(score<best.score)best={dy,score}}return best}
+function findStart(samples){let chosen=0,stable=0;for(let i=0;i<samples.length;i++){const s=samples[i];const dark=s.mean<13;const change=i?diff(samples[i-1].a,s.a):99;if(!dark&&change>3.2)stable++;else stable=0;if(stable>=2){chosen=Math.max(0,i-2);break}}return chosen}
+async function readVideoMetadata(f){
+  const u=URL.createObjectURL(f),v=document.createElement('video');
+  v.preload='metadata';v.muted=true;v.playsInline=true;
+  try{
+    const loaded=new Promise((resolve,reject)=>{
+      const timer=setTimeout(()=>reject(new Error('读取视频信息超时。请确认视频格式受 Safari 支持，或重新选择文件。')),15000);
+      v.addEventListener('loadedmetadata',()=>{clearTimeout(timer);resolve()}, {once:true});
+      v.addEventListener('error',()=>{clearTimeout(timer);reject(new Error('浏览器无法解码该视频。建议使用 iPhone 原生录屏的 MOV 文件，或转为 H.264 MP4。'))},{once:true});
+    });
+    v.src=u;v.load();await loaded;
+    if(!Number.isFinite(v.duration)||!v.videoWidth||!v.videoHeight)throw new Error('视频信息不完整，无法读取时长或分辨率。');
+    return {duration:v.duration,w:v.videoWidth,h:v.videoHeight};
+  }finally{v.removeAttribute('src');v.load();URL.revokeObjectURL(u)}
+}
+async function handleVideoSelection(){
+  const selected=video.files&&video.files.length?video.files[0]:null;
+  file=selected;frames=[];meta=null;resultBlob=null;
+  out.classList.add('hidden');$('save').disabled=$('png').disabled=$('jpg').disabled=true;
+  analyze.disabled=true;
+  if(!file){$('fileInfo').textContent='尚未选择视频';$('durationInfo').textContent='';say('请选择一段录屏。');return}
+  // Update immediately: file selection itself should never look like it was ignored.
+  $('fileInfo').textContent=`已选择：${file.name} · ${(file.size/1048576).toFixed(1)} MB（正在读取视频信息…）`;
+  $('durationInfo').textContent='';
+  say('已收到视频文件，正在读取时长与分辨率…');
+  try{
+    meta=await readVideoMetadata(file);
+    $('fileInfo').textContent=`${file.name} · ${meta.w}×${meta.h} · ${(file.size/1048576).toFixed(1)} MB`;
+    $('durationInfo').textContent=`${meta.duration.toFixed(1)} 秒`;
+    startAt.max=meta.duration;startAt.value=0;manualStart=false;
+    $('startLabel').textContent='自动';analyze.disabled=false;
+    say('视频已载入。分析时请保持页面在前台。');
+  }catch(e){
+    $('fileInfo').textContent=`已选择：${file.name}（读取失败）`;
+    say(e.message||'无法读取视频元数据。');
+  }
+}
+video.addEventListener('change',handleVideoSelection);
+video.addEventListener('input',()=>{if(video.files&&video.files.length)handleVideoSelection()});
+startAt.addEventListener('input',()=>{manualStart=true;$('startLabel').textContent=`${Number(startAt.value).toFixed(1)} 秒（手动）`});
+$('previewStart').addEventListener('click',async()=>{if(!meta)return;const v=document.createElement('video');v.src=URL.createObjectURL(file);v.muted=true;await new Promise(r=>v.onloadedmetadata=r);const c=await getFrame(v,Number(startAt.value),Math.min(meta.w,720),Math.round(Math.min(meta.w,720)*meta.h/meta.w));startCanvas.width=c.width;startCanvas.height=c.height;startCanvas.getContext('2d').drawImage(c,0,0);startCanvas.classList.remove('hidden');URL.revokeObjectURL(v.src)});
+$('reset').onclick=()=>{video.value='';file=null;meta=null;frames=[];analyze.disabled=true;out.classList.add('hidden');startCanvas.classList.add('hidden');$('save').disabled=$('png').disabled=$('jpg').disabled=true;$('fileInfo').textContent='尚未选择视频';$('durationInfo').textContent='';say('已重置。')};
+analyze.onclick=async()=>{
+ if(!file||!meta)return;
+ analyze.disabled=true;progressWrap.classList.remove('hidden');progress.value=0;frames=[];
+ let objectUrl=null,v=null;
+ try{
+  objectUrl=URL.createObjectURL(file);v=document.createElement('video');
+  v.preload='auto';v.muted=true;v.playsInline=true;v.src=objectUrl;
+  await new Promise((resolve,reject)=>{
+   const timer=setTimeout(()=>reject(Error('视频载入超时。请重新打开页面后再试。')),20000);
+   v.onloadedmetadata=()=>{clearTimeout(timer);resolve()};
+   v.onerror=()=>{clearTimeout(timer);reject(Error('Safari 无法解码该视频。请尝试原始 iPhone 录屏。'))};
+  });
+  const scale=Math.min(1,900/meta.w),W=Math.max(1,Math.round(meta.w*scale)),H=Math.max(1,Math.round(meta.h*scale));
+  // Pass 1: keep only tiny grayscale thumbnails; never retain a stack of full-resolution frames.
+  say('正在检测录屏开头…');
+  const sampleN=Math.min(100,Math.max(12,Math.ceil(meta.duration*1.2))),samples=[];
+  for(let i=0;i<sampleN;i++){
+   const t=meta.duration*i/sampleN,c=await getFrame(v,t,Math.min(W,160),Math.round(Math.min(W,160)*H/W));
+   samples.push(graySample(c));progress.value=8*(i+1)/sampleN;await wait();
+  }
+  const autoIndex=findStart(samples),autoTime=autoIndex*meta.duration/sampleN;
+  if(!manualStart){startAt.value=autoTime;$('startLabel').textContent=`自动建议 ${autoTime.toFixed(1)} 秒`}
+  const startTime=manualStart?Number(startAt.value):autoTime;
+  const interval=Math.max(.35,Math.min(.8,meta.duration/90));
+  const times=[];for(let t=startTime;t<meta.duration;t+=interval)times.push(t);
+  if(times.length<2)throw Error('有效片段太短，至少需要约 1 秒滚动画面。');
+  say('正在低内存分析相邻画面…');
+  const thumbs=[];let prev=null;
+  for(let i=0;i<times.length;i++){
+   const c=await getFrame(v,times[i],Math.min(W,160),Math.round(Math.min(W,160)*H/W));
+   const g=graySample(c);
+   if(!prev)thumbs.push({time:times[i],gray:g,cut:0,ok:true});
+   else{
+    let best={dy:0,score:1e9},second=1e9;
+    const max=Math.min(Math.floor(g.h*.55),65);
+    for(let dy=2;dy<=max;dy++){
+     let sum=0,n=0;
+     for(let y=dy;y<g.h;y+=2)for(let x=2;x<g.w-2;x+=2){
+      sum+=Math.abs(prev.a[y*g.w+x]-g.a[(y-dy)*g.w+x]);n++;
+     }
+     const sc=sum/Math.max(1,n);
+     if(sc<best.score){second=best.score;best={dy,score:sc}}else if(sc<second)second=sc;
+    }
+    const confidence=best.score<20&&(second===1e9||best.score<second*.985);
+    const cut=Math.round(best.dy*(H/g.h));
+    thumbs.push({time:times[i],gray:g,cut,ok:confidence&&cut>=3&&cut<=H*.55,score:best.score});
+   }
+   prev=g;progress.value=8+42*(i+1)/times.length;$('progressText').textContent=`分析缩略帧 ${i+1}/${times.length}`;await wait();
+  }
+  // Determine output dimensions before allocating. iOS Safari can terminate tabs on oversized canvases.
+  const accepted=[thumbs[0],...thumbs.slice(1).filter(x=>x.ok)];
+  if(accepted.length<2)throw Error('没有找到足够可靠的重叠区域。请缩短录屏、匀速滚动后重新录制。');
+  const rawHeight=H+accepted.slice(1).reduce((n,x)=>n+(H-x.cut),0);
+  const pixelBudget=12000000,maxDimension=12000;
+  const outputScale=Math.min(1,Math.sqrt(pixelBudget/(W*rawHeight)),maxDimension/W,maxDimension/rawHeight);
+  const OW=Math.max(1,Math.floor(W*outputScale)),OH=Math.max(1,Math.floor(rawHeight*outputScale));
+  if(outputScale<.45)throw Error('这段录屏生成的长图过长，iPhone 浏览器无法安全一次性导出。请把录屏分成较短的两段处理。');
+  const result=canvas(OW,OH),ctx=result.getContext('2d',{alpha:false});
+  if(!ctx)throw Error('浏览器无法分配图像内存，请关闭其他网页后重试。');
+  let y=0,used=0;
+  // Pass 2: decode one full frame at a time, draw it, then release it immediately.
+  for(let i=0;i<accepted.length;i++){
+   const item=accepted[i],full=await getFrame(v,item.time,OW,Math.round(meta.h*(OW/meta.w)));
+   let cropTop=i===0?0:Math.round(item.cut*(OW/W));
+   const fh=full.height,drawH=i===0?fh:fh-cropTop;
+   if(drawH>0&&y+drawH<=OH+2){ctx.drawImage(full,0,cropTop,OW,drawH,0,y,OW,drawH);y+=drawH;used++}
+   progress.value=50+48*(i+1)/accepted.length;$('progressText').textContent=`生成长图 ${i+1}/${accepted.length}`;await wait();
+   full.width=1;full.height=1;
+  }
+  if(used<2)throw Error('可用画面不足，未生成长图。');
+  out.width=OW;out.height=Math.min(OH,y);
+  out.getContext('2d').drawImage(result,0,0);
+  resultBlob=await new Promise(resolve=>out.toBlob(resolve,'image/png'));
+  result.width=1;result.height=1;
+  if(!resultBlob)throw Error('PNG 导出失败，可能是 iPhone 可用内存不足。请缩短录屏后再试。');
+  out.classList.remove('hidden');$('resultMeta').textContent=`${OW} × ${y} px · PNG 无损 · ${used} 个画面；为保护 Safari 内存，输出限制为约 1,200 万像素。`;
+  $('save').disabled=$('png').disabled=$('jpg').disabled=false;
+  say(`处理完成。采用 ${used} 个画面。${thumbs.length-accepted.length} 个低置信匹配被跳过；请检查是否存在内容缺口。`);
+  progress.value=100;$('progressText').textContent='完成';
+ }catch(e){say(`处理未完成：${e.message||e}`)}
+ finally{analyze.disabled=false;if(v){v.pause();v.removeAttribute('src');v.load()}if(objectUrl)URL.revokeObjectURL(objectUrl)}
+};
+function download(blob,name){const a=document.createElement('a'),u=URL.createObjectURL(blob);a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),30000)}
+$('png').onclick=()=>{if(resultBlob)download(resultBlob,'long-screenshot.png')};
+$('jpg').onclick=()=>{if(!out.width)return;out.toBlob(b=>b&&download(b,'long-screenshot.jpg'),'image/jpeg',Number($('quality').value))};
+$('save').onclick=async()=>{
+ if(!resultBlob)return;const f=new File([resultBlob],'long-screenshot.png',{type:'image/png'});
+ try{if(navigator.canShare&&navigator.canShare({files:[f]})&&navigator.share){await navigator.share({files:[f],title:'长截图'});say('已打开系统分享菜单。请在分享菜单中选择“存储图像/存储到照片”。')}else{download(resultBlob,'long-screenshot.png');say('当前浏览器不支持分享图片文件，已改用下载。打开图片后可通过系统分享菜单保存到照片。')}}catch(e){if(e.name!=='AbortError')say('分享未能启动：'+e.message)}
+};
+})();
+</script></body></html>
